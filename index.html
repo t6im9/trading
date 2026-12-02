@@ -2544,7 +2544,7 @@ async function clPullImages(){var changed=false,B=CL.sb.storage.from(CLB);
   if(changed)rawWr(cm("imgh"),CL.imgh);return changed}
 /* ---- local inventory, backup, migration ---- */
 function clKeys(){var o=[];for(var i=0;i<localStorage.length;i++)o.push(localStorage.key(i));return o}
-function clLocal(){var tr=0,ks=0,im=0;clKeys().forEach(function(k){var c=clKey(k);if(!c)return;var v=rd(k,null);if(c.t==="trades")tr+=(v||[]).length;else if(c.t==="img")im+=Object.keys(v||{}).length;else if(v!==null&&clCan(v)!=="{}"&&clCan(v)!=="[]")ks++});
+function clLocal(){var tr=0,ks=0,im=0;clKeys().forEach(function(k){var c=clKey(k);if(!c)return;var v=rd(k,null);if(c.t==="trades")tr+=(v||[]).length;else if(c.t==="img")im+=Object.keys(v||{}).length;else if(c.n.indexOf("g:")!==0&&v!==null&&clCan(v)!=="{}"&&clCan(v)!=="[]")ks++});
   if(((rd(U,{})[CL.email]||{}).profile))ks++;return{trades:tr,keys:ks,imgs:im}}
 function clDump(){var o={app:"trading-journal",at:new Date().toISOString(),email:CL.email,keys:{}};clKeys().forEach(function(k){if(k.indexOf("journal:")===0&&k.indexOf("journal:backup:")!==0&&k.indexOf("journal:cloud:")!==0)o.keys[k]=localStorage.getItem(k)});return o}
 function clDownload(o,name){try{var b=new Blob([JSON.stringify(o)],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(a.href)},4000);return true}catch(e){return false}}
