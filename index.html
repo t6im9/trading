@@ -2544,12 +2544,24 @@ async function clPullImages(){var changed=false,B=CL.sb.storage.from(CLB);
   if(changed)rawWr(cm("imgh"),CL.imgh);return changed}
 /* ---- local inventory, backup, migration ---- */
 function clKeys(){var o=[];for(var i=0;i<localStorage.length;i++)o.push(localStorage.key(i));return o}
+var CLT={ck:1,mode:1,acct:1,goal:1,guard:1,feedback:1};/* settings and defaults: never evidence of data worth migrating (g: keys = language, theme, tips... are excluded too) */
+function clNE(v){if(v==null)return false;if(typeof v==="string")return v.trim()!=="";if(typeof v==="number")return v!==0&&!isNaN(v);if(Array.isArray(v))return v.some(clNE);if(typeof v==="object")return Object.keys(v).some(function(k){return clNE(v[k])});return false}
+function clNeedsMigration(rows,ks){var have={};rows.forEach(function(r){have[r.client_id]=1});var imgs=((ks.__images||{}).v)||{},need=false;
+  clKeys().forEach(function(k){if(need)return;var c=clKey(k);if(!c)return;var v=rd(k,null);
+    if(c.t==="trades"){(v||[]).forEach(function(x){if(x&&x.id!=null&&!have[clCid(x.id,c.m)])need=true})}
+    else if(c.t==="img"){Object.keys(v||{}).forEach(function(id){if(clNE(v[id])&&!(imgs[c.n]||{})[id])need=true})}
+    else if(c.n.indexOf("g:")===0||CLT[c.n])return;else if(clNE(v)&&ks[c.n]===undefined)need=true});return need}
+function clContent(){var n=0;clKeys().forEach(function(k){var c=clKey(k);if(!c)return;var v=rd(k,null);
+    if(c.t==="trades")n+=(v||[]).length;else if(c.t==="img")n+=Object.keys(v||{}).filter(function(id){return clNE(v[id])}).length;
+    else if(c.n.indexOf("g:")===0||CLT[c.n])return;else if(clNE(v))n++});return n}
 function clLocal(){var tr=0,ks=0,im=0;clKeys().forEach(function(k){var c=clKey(k);if(!c)return;var v=rd(k,null);if(c.t==="trades")tr+=(v||[]).length;else if(c.t==="img")im+=Object.keys(v||{}).length;else if(c.n.indexOf("g:")!==0&&v!==null&&clCan(v)!=="{}"&&clCan(v)!=="[]")ks++});
   if(((rd(U,{})[CL.email]||{}).profile))ks++;return{trades:tr,keys:ks,imgs:im}}
 function clDump(){var o={app:"trading-journal",at:new Date().toISOString(),email:CL.email,keys:{}};clKeys().forEach(function(k){if(k.indexOf("journal:")===0&&k.indexOf("journal:backup:")!==0&&k.indexOf("journal:cloud:")!==0)o.keys[k]=localStorage.getItem(k)});return o}
 function clDownload(o,name){try{var b=new Blob([JSON.stringify(o)],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(a.href)},4000);return true}catch(e){return false}}
-async function clBackup(){if(rd(cm("backed"),null))return;var d=clDump(),ts=new Date().toISOString().replace(/[:.]/g,"-"),ok=false;try{localStorage.setItem("journal:backup:"+CL.email+":"+ts,JSON.stringify(d));ok=true}catch(e){}
-  if(clDownload(d,"trading-journal-backup-"+ts+".json"))ok=true;rawWr(cm("backed"),{at:Date.now(),ok:ok})}
+function clIdbPut(name,obj){return new Promise(function(res){try{var rq=indexedDB.open("journal-backups",1);rq.onupgradeneeded=function(){rq.result.createObjectStore("b")};rq.onerror=function(){res(false)};
+    rq.onsuccess=function(){try{var db=rq.result,tx=db.transaction("b","readwrite");tx.objectStore("b").put(obj,name);tx.oncomplete=function(){db.close();res(true)};tx.onerror=tx.onabort=function(){res(false)}}catch(e){res(false)}}}catch(e){res(false)}})}
+async function clBackupInternal(){/* silent, best effort, never downloads. Local data is never deleted anyway, so it is already a backup. */
+  var ok=false;try{ok=await Promise.race([clIdbPut(CL.email+" "+new Date().toISOString(),clDump()),new Promise(function(r){setTimeout(function(){r(false)},2500)})])}catch(e){}rawWr(cm("backed"),{at:Date.now(),ok:ok,store:"indexedDB"});return ok}
 function clLegacyMark(){/* mark local-only data for upload (cloud wins on conflicts) */
   var ks=(CL.cloudKeys||{});clKeys().forEach(function(k){var c=clKey(k);if(!c||c.t==="trades")return;if(c.t==="img"){var cur=rd(k,{}),map=CL.img[c.n]||{};if(Object.keys(cur).some(function(id){return !map[id]}))clMark(k);return}
     var v=rd(k,null);if(v===null||clCan(v)==="{}"||clCan(v)==="[]")return;if(ks[c.n]===undefined)clMark(k)});
@@ -2561,16 +2573,18 @@ async function clVerify(){var rows=await clFetchTrades(),st=await clFetchState()
   return bad}
 function clOverlay(on,key,btn){var o=$("cloudov");if(!o)return;o.hidden=!on;if(!on)return;$("covt").textContent=key?jt(key):"";$("covb").innerHTML=btn?"<button type='button' class='primary' id='covretry'>"+jt("cl_retry")+"</button>":"";$("covsp").hidden=!!btn}
 async function clLoad(u){CL.sb=sb;CL.uid=u.id;CL.email=(u.email||u.id).toLowerCase();CL.on=false;CL.loaded=false;CL.err=false;CL.dirty=rd(cm("dirty"),{});CL.ts=rd(cm("ts"),{});CL.imgh=rd(cm("imgh"),{});CL.snap=Object.assign({live:{},paper:{}},rd(cm("snap"),{}));CL.legacy={};
-  var rows=await clFetchTrades(),st=await clFetchState(),loc=clLocal(),has=loc.trades>0||loc.keys>0||loc.imgs>0,migrated=!!rd(cm("migrated"),null),legacy=has&&!migrated;
-  if(legacy){clOverlay(true,"cl_mig");await clBackup();CL.legacy={live:true,paper:true}}
-  CL.cloudKeys=((st.row||{}).data||{}).keys||{};CL.on=true;
+  var rows=await clFetchTrades(),st=await clFetchState(),loc=clLocal();CL.cloudKeys=((st.row||{}).data||{}).keys||{};
+  var done=!!(rd(cm("init"),null)||rd(cm("migrated"),null)||rd(cm("snap"),null)),legacy=!done&&clContent()>0&&clNeedsMigration(rows,CL.cloudKeys);
+  if(legacy){clOverlay(true,"cl_mig");await clBackupInternal();CL.legacy={live:true,paper:true}}
+  CL.on=true;
   clMergeTrades("live",rows);clMergeTrades("paper",rows);clApplyState(st,true);CL.legacy={};
   CL.profJ=clCan(((rd(U,{})[CL.email]||{}).profile)||null);
+  if(!legacy&&((rd(U,{})[CL.email]||{}).profile)&&CL.cloudKeys.profile===undefined){CL.profJ="";clMark("profile#")}/* quiet sync of a local profile the cloud lacks; not a migration */
   if(legacy){clLegacyMark();CL.loaded=true;
     var keys=Object.keys(CL.dirty);clOverlay(true,"cl_mig");await clFlushNow();clOverlay(true,"cl_ver");var bad=await clVerify();
     if(bad.length||Object.keys(CL.dirty).length){CL.loaded=false;throw {migration:true,message:"verify failed: "+bad.slice(0,5).join(", ")}}
     rawWr(cm("migrated"),{at:Date.now(),trades:loc.trades,keys:loc.keys,imgs:loc.imgs});await clPushState({__meta:{v:{migrations:((((CL.cloudKeys.__meta||{}).v||{}).migrations)||[]).concat([{at:new Date().toISOString(),trades:loc.trades,keys:loc.keys,imgs:loc.imgs}])},t:Date.now()}});clOverlay(true,"cl_migdone")}
-  CL.loaded=true;CL.last=Date.now();clStatus(Object.keys(CL.dirty).length?"fail":"ok");if(Object.keys(CL.dirty).length)clSched(300)}
+  CL.loaded=true;rawWr(cm("init"),{at:Date.now()});CL.last=Date.now();clStatus(Object.keys(CL.dirty).length?"fail":"ok");if(Object.keys(CL.dirty).length)clSched(300)}
 async function clFlushNow(){var g=0;while(Object.keys(CL.dirty).length&&g++<4){CL.err=false;await clFlush();if(CL.err)break}if(CL.err)throw {message:"flush failed"}}
 function clRefreshApp(){trades=rd(tkey(),[]);strats=rd("journal:strats:"+me,[]);renderAll()}
 async function clPull(force){if(!CL.on||!CL.loaded||CL.busy||CLX.pulling)return;if(!force&&Object.keys(CL.dirty).length)return;CLX.pulling=true;
@@ -2579,7 +2593,7 @@ async function clPull(force){if(!CL.on||!CL.loaded||CL.busy||CLX.pulling)return;
 function clStop(){CL.on=false;CL.loaded=false;CL.uid=null;if(CL.timer){clearTimeout(CL.timer);CL.timer=0}var el=$("syncst");if(el)el.textContent="";renderCl()}
 async function clLoadSafe(u){try{await clLoad(u);return true}catch(e){
     if(e&&e.migration){CLX.err=jt("cl_migfail");return false}
-    var tmp=u.id;CL.uid=tmp;CL.email=(u.email||u.id).toLowerCase();var loc=clLocal();if(loc.trades>0||loc.keys>0){CL.dirty=rd(cm("dirty"),{});CL.on=true;CL.loaded=false;clStatus("offline");CLX.reload=setInterval(function(){if(CL.loaded){clearInterval(CLX.reload);return}clReload()},20000);return "offline"}
+    var tmp=u.id;CL.uid=tmp;CL.email=(u.email||u.id).toLowerCase();if(clContent()>0){CL.dirty=rd(cm("dirty"),{});CL.on=true;CL.loaded=false;clStatus("offline");CLX.reload=setInterval(function(){if(CL.loaded){clearInterval(CLX.reload);return}clReload()},20000);return "offline"}
     CLX.err=jt("cl_loadfail");return false}}
 async function clReload(){if(!SBU||CL.loaded)return;try{await clLoad(SBU);if(CL.loaded){clearInterval(CLX.reload);clRefreshApp()}}catch(e){}}
 function clExport(){var o=clDump();o.cloud={uid:CL.uid};return o}
